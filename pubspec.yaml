@@ -1,0 +1,46 @@
+name: vrlizate_auth
+description: 3D stereoscopic VR authentication sanctuary, spatial keyboard, SINT
+  controller, and route guard driven by an injected VrAuthService contract.
+version: 1.0.0
+homepage: https://github.com/Open-Neom/vrlizate_auth
+repository: https://github.com/Open-Neom/vrlizate_auth
+issue_tracker: https://github.com/Open-Neom/vrlizate_auth/issues
+topics:
+  - vr
+  - 3d
+  - auth
+  - spatial-ui
+  - flutter
+
+platforms:
+  android:
+  ios:
+  macos:
+  windows:
+  linux:
+
+environment:
+  sdk: ^3.14.0
+  flutter: ">=3.50.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_scene: ^0.24.3
+  material_ui: ^1.11.1
+  sint: ^2.4.0
+  vector_math: ^2.1.4
+  vrlizate: ^1.13.0
+  vrlizate_commons: ^1.0.0
+  vrlizate_core: ^1.0.0
+  vrlizate_scene: ^1.0.0
+  vrlizate_templates: ^1.0.0
+  vrlizate_widgets: ^1.1.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+
+flutter:
+  uses-material-design: true
