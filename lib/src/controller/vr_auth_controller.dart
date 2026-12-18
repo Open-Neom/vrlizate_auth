@@ -15,21 +15,32 @@ enum VrAuthField {
   username,
 }
 
+/// Live checklist item displayed on the 3D Sign-Up terminal to guide users
+/// through `neom_auth`'s required registration fields.
+class VrAuthRequirementItem {
+  const VrAuthRequirementItem({
+    required this.label,
+    required this.satisfied,
+  });
+
+  final String label;
+  final bool satisfied;
+}
+
 /// Extensible SINT controller coordinating 3D VR authentication flows.
 ///
 /// Rather than reimplementing Firebase or backend logic, [VrAuthController]
 /// resolves the injected [VrAuthService] contract from SINT
 /// (`VrDependencyBinder.findOrNull<VrAuthService>()`).
 ///
-/// Hosts can either:
-/// 1. Inject their own [VrAuthService] (e.g., `NeomVrAuthService` backed by
-///    `neom_auth`), or
-/// 2. Subclass [VrAuthController] to customize post-login navigation, telemetry,
-///    or domain-specific onboarding steps.
+/// Enforces [validationPolicy] (defaulting to [VrAuthValidationPolicy.neomAuth])
+/// so 3D VR Sign-Up and Sign-In terminals strictly respect `neom_auth`'s
+/// required fields, character lengths, and explicit terms consent.
 class VrAuthController extends SintController {
   VrAuthController({
     VrAuthService? authService,
     this.initialMode,
+    this.validationPolicy = VrAuthValidationPolicy.neomAuth,
     this.onAuthenticated,
     this.onContinueAsGuest,
     this.onSignedOut,
@@ -37,6 +48,7 @@ class VrAuthController extends SintController {
 
   final VrAuthService? _explicitService;
   final VrAuthScreenMode? initialMode;
+  final VrAuthValidationPolicy validationPolicy;
 
   /// Optional host callbacks for clean decoupling from route stacks.
   final void Function(VrAuthUser user)? onAuthenticated;
@@ -62,8 +74,14 @@ class VrAuthController extends SintController {
   final Rx<VrAuthField> activeField = VrAuthField.email.obs;
   final RxBool showSpatialKeyboard = false.obs;
   final RxBool obscurePassword = true.obs;
-  final RxBool acceptedTerms = true.obs;
+
+  /// Defaults to `false` to enforce explicit consent per `neom_auth` rules.
+  final RxBool acceptedTerms = false.obs;
   final RxInt focusedControlIndex = 0.obs;
+
+  /// Incremented whenever any form text controller changes so `Obx` checklists
+  /// re-evaluate reactively.
+  final RxInt validationTick = 0.obs;
 
   final TextEditingController emailController = TextEditingController();
   final TextEditingController passwordController = TextEditingController();
@@ -73,9 +91,24 @@ class VrAuthController extends SintController {
   final TextEditingController lastNameController = TextEditingController();
   final TextEditingController usernameController = TextEditingController();
 
+  void _onFieldChanged() {
+    if (!_disposed) validationTick.value++;
+  }
+
   @override
   void onInit() {
     super.onInit();
+    for (final ctrl in <TextEditingController>[
+      emailController,
+      passwordController,
+      confirmPasswordController,
+      firstNameController,
+      lastNameController,
+      usernameController,
+    ]) {
+      ctrl.addListener(_onFieldChanged);
+    }
+
     _service =
         _explicitService ?? VrDependencyBinder.findOrNull<VrAuthService>();
     final service = _service;
@@ -86,6 +119,10 @@ class VrAuthController extends SintController {
       );
     } else if (initialMode != null) {
       screenMode.value = initialMode!;
+    }
+    final fields = fieldsForCurrentMode;
+    if (fields.isNotEmpty) {
+      activeField.value = fields.first;
     }
   }
 
@@ -118,11 +155,11 @@ class VrAuthController extends SintController {
   /// Human-readable label for [field] shown on the spatial keyboard header.
   String labelFor(VrAuthField field) => switch (field) {
     VrAuthField.email => 'Correo electrónico',
-    VrAuthField.password => 'Contraseña',
+    VrAuthField.password => 'Contraseña (6-16)',
     VrAuthField.confirmPassword => 'Confirmar contraseña',
-    VrAuthField.firstName => 'Nombre',
-    VrAuthField.lastName => 'Apellido',
-    VrAuthField.username => 'Usuario VR',
+    VrAuthField.firstName => 'Nombre (2-20 letras)',
+    VrAuthField.lastName => 'Apellido (2-20 letras)',
+    VrAuthField.username => 'Usuario VR (4-20)',
   };
 
   bool get isActiveFieldSecret =>
@@ -146,6 +183,62 @@ class VrAuthController extends SintController {
     VrAuthScreenMode.forgotPassword => const <VrAuthField>[VrAuthField.email],
     VrAuthScreenMode.profile => const <VrAuthField>[],
   };
+
+  /// Live list of `neom_auth` registration requirements and whether each is
+  /// currently satisfied by the form values.
+  List<VrAuthRequirementItem> get signUpRequirements {
+    // Subscribe reactive callers when invoked inside Obx.
+    validationTick.value;
+    final p = validationPolicy;
+    return <VrAuthRequirementItem>[
+      VrAuthRequirementItem(
+        label: 'Nombre',
+        satisfied: VrAuthValidator.validateFirstName(
+          firstNameController.text,
+          policy: p,
+        ).isValid,
+      ),
+      if (p.requireLastName)
+        VrAuthRequirementItem(
+          label: 'Apellido',
+          satisfied: VrAuthValidator.validateLastName(
+            lastNameController.text,
+            policy: p,
+          ).isValid,
+        ),
+      VrAuthRequirementItem(
+        label: 'Usuario ${p.usernameMinLength}-${p.usernameMaxLength}',
+        satisfied: VrAuthValidator.validateUsername(
+          usernameController.text,
+          policy: p,
+        ).isValid,
+      ),
+      VrAuthRequirementItem(
+        label: 'Correo',
+        satisfied: VrAuthValidator.validateEmail(
+          emailController.text,
+          policy: p,
+        ).isValid,
+      ),
+      VrAuthRequirementItem(
+        label: 'Clave ${p.passwordMinLength}-${p.passwordMaxLength}',
+        satisfied: VrAuthValidator.validatePassword(
+          passwordController.text,
+          confirmPassword: confirmPasswordController.text,
+          policy: p,
+        ).isValid,
+      ),
+      if (p.requireExplicitTermsConsent)
+        VrAuthRequirementItem(
+          label: 'Términos',
+          satisfied: acceptedTerms.value,
+        ),
+    ];
+  }
+
+  /// Whether all required `neom_auth` sign-up fields are currently valid.
+  bool get isSignUpFormComplete =>
+      signUpRequirements.every((item) => item.satisfied);
 
   void switchMode(VrAuthScreenMode mode) {
     if (_disposed) return;
@@ -206,7 +299,7 @@ class VrAuthController extends SintController {
     );
   }
 
-  /// Removes the last grapheme/character from the active field.
+  /// Removes the last character from the active field.
   void backspace() {
     final ctrl = controllerFor(activeField.value);
     if (ctrl.text.isEmpty) return;
@@ -249,11 +342,13 @@ class VrAuthController extends SintController {
     }
     final email = emailController.text.trim();
     final password = passwordController.text;
-    if (email.isEmpty || !email.contains('@')) {
-      return _fail('Escribe un correo electrónico válido.');
-    }
-    if (password.isEmpty) {
-      return _fail('Escribe tu contraseña.');
+    final validation = VrAuthValidator.validateSignIn(
+      email: email,
+      password: password,
+      policy: validationPolicy,
+    );
+    if (!validation.isValid) {
+      return _fail(validation.message, errorCode: validation.code.name);
     }
 
     return _runBusy(() async {
@@ -284,20 +379,12 @@ class VrAuthController extends SintController {
       confirmPassword: confirmPasswordController.text,
       acceptedTerms: acceptedTerms.value,
     );
-    if (request.firstName.isEmpty || request.username.isEmpty) {
-      return _fail('Escribe tu nombre y usuario VR.');
-    }
-    if (request.email.isEmpty || !request.email.contains('@')) {
-      return _fail('Escribe un correo electrónico válido.');
-    }
-    if (request.password.length < 6) {
-      return _fail('Usa una contraseña de al menos 6 caracteres.');
-    }
-    if (request.password != request.confirmPassword) {
-      return _fail('Las contraseñas no coinciden.');
-    }
-    if (!request.acceptedTerms) {
-      return _fail('Acepta los términos para continuar.');
+    final validation = VrAuthValidator.validateSignUp(
+      request,
+      policy: validationPolicy,
+    );
+    if (!validation.isValid) {
+      return _fail(validation.message, errorCode: validation.code.name);
     }
 
     return _runBusy(() async {
@@ -317,8 +404,12 @@ class VrAuthController extends SintController {
       return const VrAuthResult.failure('Solicitud en curso.');
     }
     final email = emailController.text.trim();
-    if (email.isEmpty || !email.contains('@')) {
-      return _fail('Escribe un correo electrónico válido.');
+    final validation = VrAuthValidator.validateEmail(
+      email,
+      policy: validationPolicy,
+    );
+    if (!validation.isValid) {
+      return _fail(validation.message, errorCode: validation.code.name);
     }
     return _runBusy(() async {
       final result = await service.sendPasswordResetEmail(email);
@@ -403,10 +494,10 @@ class VrAuthController extends SintController {
     }
   }
 
-  VrAuthResult _fail(String message) {
+  VrAuthResult _fail(String message, {String? errorCode}) {
     setFeedback(message, isError: true);
     onAuthFailureHook(message);
-    return VrAuthResult.failure(message);
+    return VrAuthResult.failure(message, errorCode: errorCode);
   }
 
   void _handleResult(VrAuthResult result) {
@@ -454,12 +545,17 @@ class VrAuthController extends SintController {
     if (_disposed) return;
     _disposed = true;
     unawaited(_sessionSub?.cancel());
-    emailController.dispose();
-    passwordController.dispose();
-    confirmPasswordController.dispose();
-    firstNameController.dispose();
-    lastNameController.dispose();
-    usernameController.dispose();
+    for (final ctrl in <TextEditingController>[
+      emailController,
+      passwordController,
+      confirmPasswordController,
+      firstNameController,
+      lastNameController,
+      usernameController,
+    ]) {
+      ctrl.removeListener(_onFieldChanged);
+      ctrl.dispose();
+    }
     super.onClose();
   }
 }

@@ -50,6 +50,10 @@ class VrAuth3DPage extends StatefulWidget {
     this.subtitle = 'Identidad espacial 3D',
     this.themePreset = VrAuthThemePreset.nebulaSanctuary,
     this.enable3DBackground = true,
+    this.transparentBackdrop = false,
+    this.requireAuthentication = false,
+    this.gateNoticeTitle,
+    this.gateNoticeMessage,
     this.onContinue,
     this.onAuthenticated,
     this.onSignedOut,
@@ -63,6 +67,13 @@ class VrAuth3DPage extends StatefulWidget {
   final String subtitle;
   final VrAuthThemePreset themePreset;
   final bool enable3DBackground;
+  final bool transparentBackdrop;
+
+  /// When `true` and the backend is configured, guest bypass and dismissal
+  /// controls are hidden until the user signs in or completes registration.
+  final bool requireAuthentication;
+  final String? gateNoticeTitle;
+  final String? gateNoticeMessage;
   final VoidCallback? onContinue;
   final void Function(VrAuthUser user)? onAuthenticated;
   final VoidCallback? onSignedOut;
@@ -176,7 +187,7 @@ class _VrAuth3DPageState extends State<VrAuth3DPage> {
       if (_controller.screenMode.value != VrAuthScreenMode.signIn &&
           !_controller.session.value.isAuthenticated) {
         _controller.switchMode(VrAuthScreenMode.signIn);
-      } else {
+      } else if (!_isDismissBlocked) {
         _exitAuth();
       }
       event.consume();
@@ -188,7 +199,13 @@ class _VrAuth3DPageState extends State<VrAuth3DPage> {
     }
   }
 
+  bool get _isDismissBlocked =>
+      widget.requireAuthentication &&
+      _controller.session.value.backendReady &&
+      !_controller.session.value.isAuthenticated;
+
   void _exitAuth() {
+    if (_isDismissBlocked) return;
     if (widget.onContinue != null) {
       widget.onContinue!();
     } else {
@@ -209,7 +226,9 @@ class _VrAuth3DPageState extends State<VrAuth3DPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: VrPalette.obsidian,
+      backgroundColor: widget.transparentBackdrop
+          ? Colors.transparent
+          : VrPalette.obsidian,
       body: ValueListenableBuilder<bool>(
         valueListenable: vrHandheldConsoleMode,
         builder: (context, handheld, _) {
@@ -233,6 +252,8 @@ class _VrAuth3DPageState extends State<VrAuth3DPage> {
                     sanctuary.tick(dt, viewerPosition: _rig?.eyeCenter);
                   },
                 )
+              else if (widget.transparentBackdrop)
+                const _ModalTranslucentScrim()
               else
                 const _SanctuaryFallbackBackdrop(),
               VrStereoSafeViewportFrame(
@@ -250,6 +271,9 @@ class _VrAuth3DPageState extends State<VrAuth3DPage> {
                     brandTitle: widget.brandTitle,
                     subtitle: widget.subtitle,
                     compact: !handheld,
+                    requireAuthentication: widget.requireAuthentication,
+                    gateNoticeTitle: widget.gateNoticeTitle,
+                    gateNoticeMessage: widget.gateNoticeMessage,
                     keyboardKey: eyeIndex == 0 ? _keyboardKey : null,
                     onExit: _exitAuth,
                     customSpatialKeyboardBuilder:
@@ -260,6 +284,26 @@ class _VrAuth3DPageState extends State<VrAuth3DPage> {
             ],
           );
         },
+      ),
+    );
+  }
+}
+
+class _ModalTranslucentScrim extends StatelessWidget {
+  const _ModalTranslucentScrim();
+
+  @override
+  Widget build(BuildContext context) {
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: RadialGradient(
+          center: Alignment.center,
+          radius: 1.05,
+          colors: <Color>[
+            const Color(0xCC0A1830),
+            VrPalette.obsidian.withValues(alpha: 0.90),
+          ],
+        ),
       ),
     );
   }
@@ -293,7 +337,10 @@ class _AuthHologramPanel extends StatelessWidget {
     required this.brandTitle,
     required this.subtitle,
     required this.compact,
+    required this.requireAuthentication,
     required this.onExit,
+    this.gateNoticeTitle,
+    this.gateNoticeMessage,
     this.keyboardKey,
     this.customSpatialKeyboardBuilder,
   });
@@ -302,6 +349,9 @@ class _AuthHologramPanel extends StatelessWidget {
   final String brandTitle;
   final String subtitle;
   final bool compact;
+  final bool requireAuthentication;
+  final String? gateNoticeTitle;
+  final String? gateNoticeMessage;
   final VoidCallback onExit;
   final GlobalKey<VrSpatialKeyboard3DState>? keyboardKey;
   final VrSpatialKeyboardBuilder? customSpatialKeyboardBuilder;
@@ -316,6 +366,10 @@ class _AuthHologramPanel extends StatelessWidget {
       final isError = controller.isFeedbackError.value;
       final keyboardVisible = controller.showSpatialKeyboard.value;
       final activeField = controller.activeField.value;
+      final enforceAuth =
+          requireAuthentication &&
+          snapshot.backendReady &&
+          !snapshot.isAuthenticated;
 
       return ConstrainedBox(
         constraints: BoxConstraints(
@@ -332,8 +386,10 @@ class _AuthHologramPanel extends StatelessWidget {
                 borderRadius: compact ? 16 : 22,
                 borderColor: snapshot.isAuthenticated
                     ? VrPalette.emerald.withValues(alpha: 0.65)
-                    : VrPalette.cyanAccent.withValues(alpha: 0.45),
-                backgroundColor: VrPalette.surface.withValues(alpha: 0.88),
+                    : (enforceAuth
+                        ? VrPalette.amber.withValues(alpha: 0.75)
+                        : VrPalette.cyanAccent.withValues(alpha: 0.45)),
+                backgroundColor: VrPalette.surface.withValues(alpha: 0.90),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -343,8 +399,52 @@ class _AuthHologramPanel extends StatelessWidget {
                       subtitle: subtitle,
                       snapshot: snapshot,
                       compact: compact,
+                      allowExit: !enforceAuth,
                       onExit: onExit,
                     ),
+                    if (!snapshot.isAuthenticated &&
+                        snapshot.backendReady &&
+                        (gateNoticeTitle != null ||
+                            gateNoticeMessage != null)) ...[
+                      SizedBox(height: compact ? 6 : 10),
+                      Container(
+                        key: const ValueKey('vr_auth_gate_notice'),
+                        padding: EdgeInsets.all(compact ? 8 : 10),
+                        decoration: BoxDecoration(
+                          color: VrPalette.amber.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: VrPalette.amber.withValues(alpha: 0.55),
+                          ),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            if (gateNoticeTitle != null &&
+                                gateNoticeTitle!.isNotEmpty)
+                              Text(
+                                gateNoticeTitle!,
+                                style: TextStyle(
+                                  color: VrPalette.amber,
+                                  fontSize: compact ? 11.5 : 13,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            if (gateNoticeMessage != null &&
+                                gateNoticeMessage!.isNotEmpty) ...[
+                              const SizedBox(height: 2),
+                              Text(
+                                gateNoticeMessage!,
+                                style: TextStyle(
+                                  color: VrPalette.textPrimary,
+                                  fontSize: compact ? 10.5 : 12,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ],
                     SizedBox(height: compact ? 8 : 14),
                     if (!snapshot.backendReady) ...[
                       _UnconfiguredBody(
@@ -422,25 +522,27 @@ class _AuthHologramPanel extends StatelessWidget {
                               style: TextStyle(fontSize: compact ? 11 : 12),
                             ),
                           ),
-                          TextButton(
-                            onPressed: busy
-                                ? null
-                                : () => unawaited(controller.continueAsGuest()),
-                            style: TextButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 4,
+                          if (!enforceAuth)
+                            TextButton(
+                              key: const ValueKey('vr_auth_guest_continue_btn'),
+                              onPressed: busy
+                                  ? null
+                                  : () => unawaited(controller.continueAsGuest()),
+                              style: TextButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 4,
+                                ),
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                               ),
-                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                            ),
-                            child: Text(
-                              'Seguir como invitado',
-                              style: TextStyle(
-                                color: VrPalette.textSecondary,
-                                fontSize: compact ? 11 : 12.5,
+                              child: Text(
+                                'Seguir como invitado',
+                                style: TextStyle(
+                                  color: VrPalette.textSecondary,
+                                  fontSize: compact ? 11 : 12.5,
+                                ),
                               ),
                             ),
-                          ),
                         ],
                       ),
                     ],
@@ -511,6 +613,7 @@ class _HeaderRow extends StatelessWidget {
     required this.subtitle,
     required this.snapshot,
     required this.compact,
+    required this.allowExit,
     required this.onExit,
   });
 
@@ -518,6 +621,7 @@ class _HeaderRow extends StatelessWidget {
   final String subtitle;
   final VrAuthSessionSnapshot snapshot;
   final bool compact;
+  final bool allowExit;
   final VoidCallback onExit;
 
   @override
@@ -576,14 +680,20 @@ class _HeaderRow extends StatelessWidget {
               ? VrPalette.cyanAccent
               : VrPalette.amber,
         ),
-        const SizedBox(width: 4),
-        IconButton(
-          onPressed: onExit,
-          tooltip: 'Volver',
-          iconSize: compact ? 18 : 20,
-          visualDensity: VisualDensity.compact,
-          icon: const Icon(Icons.close_rounded, color: VrPalette.textSecondary),
-        ),
+        if (allowExit) ...[
+          const SizedBox(width: 4),
+          IconButton(
+            key: const ValueKey('vr_auth_close_btn'),
+            onPressed: onExit,
+            tooltip: 'Volver',
+            iconSize: compact ? 18 : 20,
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(
+              Icons.close_rounded,
+              color: VrPalette.textSecondary,
+            ),
+          ),
+        ],
       ],
     );
   }
@@ -693,110 +803,121 @@ class _SignInForm extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final obscure = controller.obscurePassword.value;
-    final supportsGoogle = snapshot.supports(VrAuthProvider.google);
-    final supportsApple = snapshot.supports(VrAuthProvider.apple);
+    return Obx(() {
+      final obscure = controller.obscurePassword.value;
+      final supportsGoogle = snapshot.supports(VrAuthProvider.google);
+      final supportsApple = snapshot.supports(VrAuthProvider.apple);
 
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _AuthTextField(
-          key: const ValueKey('vr_auth_email_field'),
-          controller: controller.emailController,
-          label: 'Correo',
-          icon: Icons.alternate_email_rounded,
-          enabled: !busy,
-          compact: compact,
-          keyboardType: TextInputType.emailAddress,
-          onTap: () => controller.selectField(
-            VrAuthField.email,
-            openSpatialKeyboard: compact,
-          ),
-        ),
-        SizedBox(height: compact ? 6 : 10),
-        _AuthTextField(
-          key: const ValueKey('vr_auth_password_field'),
-          controller: controller.passwordController,
-          label: 'Contraseña',
-          icon: Icons.lock_outline_rounded,
-          enabled: !busy,
-          compact: compact,
-          obscureText: obscure,
-          suffix: IconButton(
-            onPressed: controller.toggleObscurePassword,
-            iconSize: 16,
-            visualDensity: VisualDensity.compact,
-            icon: Icon(
-              obscure ? Icons.visibility_outlined : Icons.visibility_off_outlined,
-              color: VrPalette.textSecondary,
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _AuthTextField(
+            key: const ValueKey('vr_auth_email_field'),
+            controller: controller.emailController,
+            label: 'Correo',
+            icon: Icons.alternate_email_rounded,
+            enabled: !busy,
+            compact: compact,
+            keyboardType: TextInputType.emailAddress,
+            onTap: () => controller.selectField(
+              VrAuthField.email,
+              openSpatialKeyboard: compact,
             ),
           ),
-          onTap: () => controller.selectField(
-            VrAuthField.password,
-            openSpatialKeyboard: compact,
+          SizedBox(height: compact ? 6 : 10),
+          _AuthTextField(
+            key: const ValueKey('vr_auth_password_field'),
+            controller: controller.passwordController,
+            label: 'Contraseña',
+            icon: Icons.lock_outline_rounded,
+            enabled: !busy,
+            compact: compact,
+            obscureText: obscure,
+            suffix: IconButton(
+              onPressed: controller.toggleObscurePassword,
+              iconSize: 16,
+              visualDensity: VisualDensity.compact,
+              icon: Icon(
+                obscure
+                    ? Icons.visibility_outlined
+                    : Icons.visibility_off_outlined,
+                color: VrPalette.textSecondary,
+              ),
+            ),
+            onTap: () => controller.selectField(
+              VrAuthField.password,
+              openSpatialKeyboard: compact,
+            ),
+            onSubmitted: (_) => unawaited(controller.submitSignIn()),
           ),
-          onSubmitted: (_) => unawaited(controller.submitSignIn()),
-        ),
-        SizedBox(height: compact ? 10 : 14),
-        FilledButton(
-          key: const ValueKey('vr_auth_signin_submit'),
-          onPressed: busy ? null : () => unawaited(controller.submitSignIn()),
-          style: FilledButton.styleFrom(
-            backgroundColor: VrPalette.cyanAccent,
-            foregroundColor: VrPalette.obsidian,
-            padding: EdgeInsets.symmetric(vertical: compact ? 9 : 13),
-          ),
-          child: Text(
-            busy ? 'Conectando…' : 'Iniciar sesión en VR',
-            style: TextStyle(
-              fontWeight: FontWeight.w800,
-              fontSize: compact ? 12 : 14,
+          SizedBox(height: compact ? 10 : 14),
+          FilledButton(
+            key: const ValueKey('vr_auth_signin_submit'),
+            onPressed: busy ? null : () => unawaited(controller.submitSignIn()),
+            style: FilledButton.styleFrom(
+              backgroundColor: VrPalette.cyanAccent,
+              foregroundColor: VrPalette.obsidian,
+              padding: EdgeInsets.symmetric(vertical: compact ? 9 : 13),
+            ),
+            child: Text(
+              busy ? 'Conectando…' : 'Iniciar sesión en VR',
+              style: TextStyle(
+                fontWeight: FontWeight.w800,
+                fontSize: compact ? 12 : 14,
+              ),
             ),
           ),
-        ),
-        if (supportsGoogle || supportsApple) ...[
-          SizedBox(height: compact ? 8 : 12),
-          Row(
-            children: [
-              if (supportsGoogle)
-                Expanded(
-                  child: OutlinedButton.icon(
-                    key: const ValueKey('vr_auth_google_btn'),
-                    onPressed: busy
-                        ? null
-                        : () => unawaited(
-                            controller.signInWithProvider(VrAuthProvider.google),
-                          ),
-                    icon: Icon(Icons.g_mobiledata_rounded, size: compact ? 18 : 22),
-                    label: Text(
-                      'Google',
-                      style: TextStyle(fontSize: compact ? 11.5 : 13),
+          if (supportsGoogle || supportsApple) ...[
+            SizedBox(height: compact ? 8 : 12),
+            Row(
+              children: [
+                if (supportsGoogle)
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      key: const ValueKey('vr_auth_google_btn'),
+                      onPressed: busy
+                          ? null
+                          : () => unawaited(
+                              controller.signInWithProvider(
+                                VrAuthProvider.google,
+                              ),
+                            ),
+                      icon: Icon(
+                        Icons.g_mobiledata_rounded,
+                        size: compact ? 18 : 22,
+                      ),
+                      label: Text(
+                        'Google',
+                        style: TextStyle(fontSize: compact ? 11.5 : 13),
+                      ),
                     ),
                   ),
-                ),
-              if (supportsGoogle && supportsApple) const SizedBox(width: 8),
-              if (supportsApple)
-                Expanded(
-                  child: OutlinedButton.icon(
-                    key: const ValueKey('vr_auth_apple_btn'),
-                    onPressed: busy
-                        ? null
-                        : () => unawaited(
-                            controller.signInWithProvider(VrAuthProvider.apple),
-                          ),
-                    icon: Icon(Icons.apple_rounded, size: compact ? 16 : 19),
-                    label: Text(
-                      'Apple',
-                      style: TextStyle(fontSize: compact ? 11.5 : 13),
+                if (supportsGoogle && supportsApple) const SizedBox(width: 8),
+                if (supportsApple)
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      key: const ValueKey('vr_auth_apple_btn'),
+                      onPressed: busy
+                          ? null
+                          : () => unawaited(
+                              controller.signInWithProvider(
+                                VrAuthProvider.apple,
+                              ),
+                            ),
+                      icon: Icon(Icons.apple_rounded, size: compact ? 16 : 19),
+                      label: Text(
+                        'Apple',
+                        style: TextStyle(fontSize: compact ? 11.5 : 13),
+                      ),
                     ),
                   ),
-                ),
-            ],
-          ),
+              ],
+            ),
+          ],
         ],
-      ],
-    );
+      );
+    });
   }
 }
 
@@ -813,153 +934,213 @@ class _SignUpForm extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final obscure = controller.obscurePassword.value;
-    final accepted = controller.acceptedTerms.value;
+    return Obx(() {
+      final obscure = controller.obscurePassword.value;
+      final accepted = controller.acceptedTerms.value;
+      final requirements = controller.signUpRequirements;
 
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Row(
-          children: [
-            Expanded(
-              child: _AuthTextField(
-                key: const ValueKey('vr_auth_first_name_field'),
-                controller: controller.firstNameController,
-                label: 'Nombre',
-                icon: Icons.person_outline_rounded,
-                enabled: !busy,
-                compact: compact,
-                onTap: () => controller.selectField(
-                  VrAuthField.firstName,
-                  openSpatialKeyboard: compact,
-                ),
-              ),
-            ),
-            const SizedBox(width: 6),
-            Expanded(
-              child: _AuthTextField(
-                key: const ValueKey('vr_auth_last_name_field'),
-                controller: controller.lastNameController,
-                label: 'Apellido',
-                icon: Icons.badge_outlined,
-                enabled: !busy,
-                compact: compact,
-                onTap: () => controller.selectField(
-                  VrAuthField.lastName,
-                  openSpatialKeyboard: compact,
-                ),
-              ),
-            ),
-          ],
-        ),
-        SizedBox(height: compact ? 6 : 8),
-        _AuthTextField(
-          key: const ValueKey('vr_auth_username_field'),
-          controller: controller.usernameController,
-          label: 'Usuario VR',
-          icon: Icons.tag_rounded,
-          enabled: !busy,
-          compact: compact,
-          onTap: () => controller.selectField(
-            VrAuthField.username,
-            openSpatialKeyboard: compact,
-          ),
-        ),
-        SizedBox(height: compact ? 6 : 8),
-        _AuthTextField(
-          key: const ValueKey('vr_auth_signup_email_field'),
-          controller: controller.emailController,
-          label: 'Correo',
-          icon: Icons.alternate_email_rounded,
-          enabled: !busy,
-          compact: compact,
-          keyboardType: TextInputType.emailAddress,
-          onTap: () => controller.selectField(
-            VrAuthField.email,
-            openSpatialKeyboard: compact,
-          ),
-        ),
-        SizedBox(height: compact ? 6 : 8),
-        Row(
-          children: [
-            Expanded(
-              child: _AuthTextField(
-                key: const ValueKey('vr_auth_signup_password_field'),
-                controller: controller.passwordController,
-                label: 'Contraseña',
-                icon: Icons.lock_outline_rounded,
-                enabled: !busy,
-                compact: compact,
-                obscureText: obscure,
-                onTap: () => controller.selectField(
-                  VrAuthField.password,
-                  openSpatialKeyboard: compact,
-                ),
-              ),
-            ),
-            const SizedBox(width: 6),
-            Expanded(
-              child: _AuthTextField(
-                key: const ValueKey('vr_auth_confirm_password_field'),
-                controller: controller.confirmPasswordController,
-                label: 'Confirmar',
-                icon: Icons.lock_reset_rounded,
-                enabled: !busy,
-                compact: compact,
-                obscureText: obscure,
-                onTap: () => controller.selectField(
-                  VrAuthField.confirmPassword,
-                  openSpatialKeyboard: compact,
-                ),
-              ),
-            ),
-          ],
-        ),
-        SizedBox(height: compact ? 4 : 8),
-        InkWell(
-          onTap: busy ? null : () => controller.setAcceptedTerms(!accepted),
-          borderRadius: BorderRadius.circular(8),
-          child: Row(
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
             children: [
-              Checkbox(
-                value: accepted,
-                onChanged: busy
-                    ? null
-                    : (v) => controller.setAcceptedTerms(v ?? false),
-                visualDensity: VisualDensity.compact,
-              ),
               Expanded(
-                child: Text(
-                  'Acepto los términos y privacidad de Open Neom / VRlizate.',
-                  style: TextStyle(
-                    color: VrPalette.textSecondary,
-                    fontSize: compact ? 10.5 : 12,
+                child: _AuthTextField(
+                  key: const ValueKey('vr_auth_first_name_field'),
+                  controller: controller.firstNameController,
+                  label: 'Nombre',
+                  icon: Icons.person_outline_rounded,
+                  enabled: !busy,
+                  compact: compact,
+                  onTap: () => controller.selectField(
+                    VrAuthField.firstName,
+                    openSpatialKeyboard: compact,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: _AuthTextField(
+                  key: const ValueKey('vr_auth_last_name_field'),
+                  controller: controller.lastNameController,
+                  label: 'Apellido',
+                  icon: Icons.badge_outlined,
+                  enabled: !busy,
+                  compact: compact,
+                  onTap: () => controller.selectField(
+                    VrAuthField.lastName,
+                    openSpatialKeyboard: compact,
                   ),
                 ),
               ),
             ],
           ),
-        ),
-        SizedBox(height: compact ? 6 : 10),
-        FilledButton(
-          key: const ValueKey('vr_auth_signup_submit'),
-          onPressed: busy ? null : () => unawaited(controller.submitSignUp()),
-          style: FilledButton.styleFrom(
-            backgroundColor: VrPalette.emerald,
-            foregroundColor: VrPalette.obsidian,
-            padding: EdgeInsets.symmetric(vertical: compact ? 9 : 13),
-          ),
-          child: Text(
-            busy ? 'Creando cuenta…' : 'Crear identidad VR',
-            style: TextStyle(
-              fontWeight: FontWeight.w800,
-              fontSize: compact ? 12 : 14,
+          SizedBox(height: compact ? 6 : 8),
+          _AuthTextField(
+            key: const ValueKey('vr_auth_username_field'),
+            controller: controller.usernameController,
+            label: 'Usuario VR',
+            icon: Icons.tag_rounded,
+            enabled: !busy,
+            compact: compact,
+            onTap: () => controller.selectField(
+              VrAuthField.username,
+              openSpatialKeyboard: compact,
             ),
           ),
-        ),
-      ],
-    );
+          SizedBox(height: compact ? 6 : 8),
+          _AuthTextField(
+            key: const ValueKey('vr_auth_signup_email_field'),
+            controller: controller.emailController,
+            label: 'Correo',
+            icon: Icons.alternate_email_rounded,
+            enabled: !busy,
+            compact: compact,
+            keyboardType: TextInputType.emailAddress,
+            onTap: () => controller.selectField(
+              VrAuthField.email,
+              openSpatialKeyboard: compact,
+            ),
+          ),
+          SizedBox(height: compact ? 6 : 8),
+          Row(
+            children: [
+              Expanded(
+                child: _AuthTextField(
+                  key: const ValueKey('vr_auth_signup_password_field'),
+                  controller: controller.passwordController,
+                  label: 'Contraseña',
+                  icon: Icons.lock_outline_rounded,
+                  enabled: !busy,
+                  compact: compact,
+                  obscureText: obscure,
+                  onTap: () => controller.selectField(
+                    VrAuthField.password,
+                    openSpatialKeyboard: compact,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: _AuthTextField(
+                  key: const ValueKey('vr_auth_confirm_password_field'),
+                  controller: controller.confirmPasswordController,
+                  label: 'Confirmar',
+                  icon: Icons.lock_reset_rounded,
+                  enabled: !busy,
+                  compact: compact,
+                  obscureText: obscure,
+                  onTap: () => controller.selectField(
+                    VrAuthField.confirmPassword,
+                    openSpatialKeyboard: compact,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          SizedBox(height: compact ? 6 : 8),
+          Wrap(
+            key: const ValueKey('vr_auth_signup_requirements'),
+            spacing: 5,
+            runSpacing: 4,
+            children: [
+              for (final req in requirements)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color:
+                        (req.satisfied
+                                ? VrPalette.emerald
+                                : VrPalette.surfaceElevated)
+                            .withValues(alpha: req.satisfied ? 0.18 : 0.72),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(
+                      color: req.satisfied
+                          ? VrPalette.emerald.withValues(alpha: 0.75)
+                          : VrPalette.glassBorder,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        req.satisfied
+                            ? Icons.check_circle_rounded
+                            : Icons.radio_button_unchecked_rounded,
+                        size: compact ? 10 : 12,
+                        color: req.satisfied
+                            ? VrPalette.emerald
+                            : VrPalette.textSecondary,
+                      ),
+                      const SizedBox(width: 3),
+                      Text(
+                        req.label,
+                        style: TextStyle(
+                          color: req.satisfied
+                              ? VrPalette.emerald
+                              : VrPalette.textSecondary,
+                          fontSize: compact ? 9.5 : 10.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+          SizedBox(height: compact ? 4 : 8),
+          InkWell(
+            key: const ValueKey('vr_auth_terms_row'),
+            onTap: busy ? null : () => controller.setAcceptedTerms(!accepted),
+            borderRadius: BorderRadius.circular(8),
+            child: Row(
+              children: [
+                Checkbox(
+                  key: const ValueKey('vr_auth_terms_checkbox'),
+                  value: accepted,
+                  onChanged: busy
+                      ? null
+                      : (v) => controller.setAcceptedTerms(v ?? false),
+                  visualDensity: VisualDensity.compact,
+                ),
+                Expanded(
+                  child: Text(
+                    'Acepto los Términos y Condiciones de Open Neom / VRlizate.',
+                    style: TextStyle(
+                      color: VrPalette.textSecondary,
+                      fontSize: compact ? 10.5 : 12,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          SizedBox(height: compact ? 6 : 10),
+          FilledButton(
+            key: const ValueKey('vr_auth_signup_submit'),
+            onPressed: (busy || !accepted)
+                ? null
+                : () => unawaited(controller.submitSignUp()),
+            style: FilledButton.styleFrom(
+              backgroundColor: VrPalette.emerald,
+              foregroundColor: VrPalette.obsidian,
+              padding: EdgeInsets.symmetric(vertical: compact ? 9 : 13),
+            ),
+            child: Text(
+              busy ? 'Creando cuenta…' : 'Crear identidad VR',
+              style: TextStyle(
+                fontWeight: FontWeight.w800,
+                fontSize: compact ? 12 : 14,
+              ),
+            ),
+          ),
+        ],
+      );
+    });
   }
 }
 
