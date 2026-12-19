@@ -42,6 +42,7 @@ class VrGuestSessionGateController extends SintController
   bool _inForeground = true;
   bool _disposed = false;
   int _lastPersistedSeconds = 0;
+  late int _nextPromptAtSeconds = config.gracePeriod.inSeconds;
 
   final RxInt elapsedSeconds = 0.obs;
   final RxBool isModalOpen = false.obs;
@@ -53,9 +54,10 @@ class VrGuestSessionGateController extends SintController
       const VrAuthSessionSnapshot.unconfigured().obs;
 
   int get gracePeriodSeconds => config.gracePeriod.inSeconds;
+  int get nextPromptAtSeconds => _nextPromptAtSeconds;
 
   Duration get remainingGuestTime {
-    final remaining = gracePeriodSeconds - elapsedSeconds.value;
+    final remaining = _nextPromptAtSeconds - elapsedSeconds.value;
     return Duration(seconds: remaining > 0 ? remaining : 0);
   }
 
@@ -117,6 +119,7 @@ class VrGuestSessionGateController extends SintController
       isModalOpen.value = false;
       activeReasonTitle.value = null;
       activeReasonMessage.value = null;
+      _nextPromptAtSeconds = gracePeriodSeconds;
       if (elapsedSeconds.value != 0) {
         elapsedSeconds.value = 0;
         _persist(0, force: true);
@@ -180,8 +183,10 @@ class VrGuestSessionGateController extends SintController
     if (!config.enabled) return;
     final snap = session.value;
     if (!snap.backendReady || snap.isAuthenticated) return;
-    if (elapsedSeconds.value >= gracePeriodSeconds) {
-      _stopTimer();
+    if (elapsedSeconds.value >= _nextPromptAtSeconds) {
+      if (config.enforceRegistrationOnExpiry) {
+        _stopTimer();
+      }
       _persist(elapsedSeconds.value, force: true);
       modalInitialMode.value = VrAuthScreenMode.signUp;
       activeReasonTitle.value = config.title;
@@ -211,7 +216,10 @@ class VrGuestSessionGateController extends SintController
   }
 
   /// Dismisses the 3D Auth Modal if the mandatory registration gate is not
-  /// currently enforced.
+  /// currently enforced. When the guest reminder had elapsed and registration
+  /// is optional/dismissible, snoozes for [VrGuestTrialConfig.reminderInterval]
+  /// (3 minutes by default) so the user can keep testing and see the reminder
+  /// again later.
   void dismissOptionalModal() {
     if (_disposed) return;
     if (isMandatoryGateActive.value &&
@@ -220,11 +228,23 @@ class VrGuestSessionGateController extends SintController
       return;
     }
     isModalOpen.value = false;
+    if (config.enabled &&
+        !config.enforceRegistrationOnExpiry &&
+        session.value.backendReady &&
+        !session.value.isAuthenticated &&
+        elapsedSeconds.value >= _nextPromptAtSeconds) {
+      final snoozeSec = config.reminderInterval.inSeconds;
+      if (snoozeSec > 0) {
+        _nextPromptAtSeconds = elapsedSeconds.value + snoozeSec;
+        _startTimerIfNeeded();
+      }
+    }
   }
 
   /// Resets accumulated guest trial time back to zero.
   void resetGuestTrial() {
     elapsedSeconds.value = 0;
+    _nextPromptAtSeconds = gracePeriodSeconds;
     isMandatoryGateActive.value = false;
     isModalOpen.value = false;
     _persist(0, force: true);

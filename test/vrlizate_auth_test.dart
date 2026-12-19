@@ -243,6 +243,90 @@ void main() {
         expect(find.text('Mundo 3D en Modo Invitado'), findsOneWidget);
       },
     );
+
+    testWidgets(
+      'dismissible trial modal can be closed on expiry and re-appears every 3 minutes to keep testing',
+      (tester) async {
+        final memory = VrMemoryAuthService();
+        addTearDown(memory.dispose);
+        VrDependencyBinder.putContract<VrAuthService, VrMemoryAuthService>(
+          memory,
+        );
+
+        final gate = VrGuestSessionGateController(
+          authService: memory,
+          config: const VrGuestTrialConfig(
+            gracePeriod: Duration(minutes: 5),
+            warningThreshold: Duration(seconds: 60),
+            reminderInterval: Duration(minutes: 3),
+            enforceRegistrationOnExpiry: false,
+          ),
+        );
+        gate.onInit();
+        addTearDown(gate.onClose);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: VrTheme.dark(),
+            home: VrAuth3DModalHost(
+              gateController: gate,
+              authService: memory,
+              child: const Scaffold(
+                body: Center(child: Text('Plaza 3D Activa')),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // 1. Initial 5-min guest trial expires -> modal opens WITH close & guest continue buttons.
+        gate.advanceGuestTime(const Duration(minutes: 5));
+        await tester.pumpAndSettle();
+        expect(gate.isModalOpen.value, isTrue);
+        expect(gate.isMandatoryGateActive.value, isFalse);
+        expect(find.byKey(const ValueKey('vr_auth_close_btn')), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('vr_auth_guest_continue_btn')),
+          findsOneWidget,
+        );
+
+        // 2. User closes modal via X button -> returns to 3D world and snoozes 3 minutes.
+        await tester.tap(find.byKey(const ValueKey('vr_auth_close_btn')));
+        await tester.pumpAndSettle();
+        expect(gate.isModalOpen.value, isFalse);
+        expect(find.text('Plaza 3D Activa'), findsOneWidget);
+        expect(gate.remainingGuestTime, const Duration(minutes: 3));
+
+        // 3. After 2m59s, modal stays closed (warning pill visible in final minute).
+        gate.advanceGuestTime(const Duration(seconds: 179));
+        await tester.pumpAndSettle();
+        expect(gate.isModalOpen.value, isFalse);
+        expect(
+          find.byKey(const ValueKey('vr_guest_warning_pill_0')),
+          findsOneWidget,
+        );
+
+        // 4. At exactly 3m00s, reminder modal pops up AGAIN!
+        gate.advanceGuestTime(const Duration(seconds: 1));
+        await tester.pumpAndSettle();
+        expect(gate.isModalOpen.value, isTrue);
+        expect(find.byKey(const ValueKey('vr_auth_close_btn')), findsOneWidget);
+
+        // 5. User closes it AGAIN via "Seguir como invitado" -> snoozes another 3 minutes!
+        final guestBtn = find.byKey(const ValueKey('vr_auth_guest_continue_btn'));
+        await tester.ensureVisible(guestBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(guestBtn);
+        await tester.pumpAndSettle();
+        expect(gate.isModalOpen.value, isFalse);
+        expect(gate.remainingGuestTime.inSeconds, inInclusiveRange(178, 180));
+
+        // 6. Another 3 minutes elapse -> pops up a third time cleanly!
+        gate.advanceGuestTime(const Duration(minutes: 3));
+        await tester.pumpAndSettle();
+        expect(gate.isModalOpen.value, isTrue);
+      },
+    );
   });
 
   group('VrAuth3DPage & VrAuthRouteGuard3D widgets', () {
