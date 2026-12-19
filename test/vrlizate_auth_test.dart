@@ -327,6 +327,54 @@ void main() {
         expect(gate.isModalOpen.value, isTrue);
       },
     );
+
+    testWidgets(
+      'VrAuth3DModalHost mounted in MaterialApp.builder (above Navigator/Overlay) renders dismissible close Tooltip cleanly',
+      (tester) async {
+        final memory = VrMemoryAuthService();
+        addTearDown(memory.dispose);
+        VrDependencyBinder.putContract<VrAuthService, VrMemoryAuthService>(
+          memory,
+        );
+
+        final gate = VrGuestSessionGateController(
+          authService: memory,
+          config: const VrGuestTrialConfig(
+            gracePeriod: Duration(seconds: 60),
+            reminderInterval: Duration(minutes: 3),
+            enforceRegistrationOnExpiry: false,
+          ),
+        );
+        gate.onInit();
+        addTearDown(gate.onClose);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: VrTheme.dark(),
+            // Mount ABOVE Navigator's Overlay, mirroring SintApp.router(builder: ...)
+            builder: (context, child) => VrAuth3DModalHost(
+              gateController: gate,
+              authService: memory,
+              child: child ?? const SizedBox.shrink(),
+            ),
+            home: const Scaffold(
+              body: Center(child: Text('Sala .vrlz Activa')),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        gate.advanceGuestTime(const Duration(seconds: 60));
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        expect(find.byKey(const ValueKey('vr_auth_close_btn')), findsOneWidget);
+        await tester.tap(find.byKey(const ValueKey('vr_auth_close_btn')));
+        await tester.pumpAndSettle();
+        expect(gate.isModalOpen.value, isFalse);
+        expect(find.text('Sala .vrlz Activa'), findsOneWidget);
+      },
+    );
   });
 
   group('VrAuth3DPage & VrAuthRouteGuard3D widgets', () {

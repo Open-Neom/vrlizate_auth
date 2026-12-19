@@ -99,26 +99,29 @@ class _VrAuth3DModalHostState extends State<VrAuth3DModalHost> {
           final warning = _gate.isWarningVisible;
 
           if (modalOpen) {
-            return Positioned.fill(
-              child: VrAuth3DPage(
-                key: ValueKey(
-                  'vr_auth_modal_${_gate.modalInitialMode.value.name}_$mandatory',
-                ),
-                authService: widget.authService,
-                initialMode: _gate.modalInitialMode.value,
-                brandTitle: widget.brandTitle,
-                subtitle: mandatory
-                    ? 'Registro requerido · Guarda tus datos'
-                    : 'Identidad espacial 3D',
-                themePreset: widget.themePreset,
-                enable3DBackground: widget.enable3DModalBackdrop,
-                transparentBackdrop: !widget.enable3DModalBackdrop,
-                requireAuthentication: mandatory,
-                gateNoticeTitle: _gate.activeReasonTitle.value,
-                gateNoticeMessage: _gate.activeReasonMessage.value,
-                onContinue: mandatory ? null : _gate.dismissOptionalModal,
-                onAuthenticated: (_) => _gate.dismissOptionalModal(),
+            final page = VrAuth3DPage(
+              key: ValueKey(
+                'vr_auth_modal_${_gate.modalInitialMode.value.name}_$mandatory',
               ),
+              authService: widget.authService,
+              initialMode: _gate.modalInitialMode.value,
+              brandTitle: widget.brandTitle,
+              subtitle: mandatory
+                  ? 'Registro requerido · Guarda tus datos'
+                  : 'Identidad espacial 3D',
+              themePreset: widget.themePreset,
+              enable3DBackground: widget.enable3DModalBackdrop,
+              transparentBackdrop: !widget.enable3DModalBackdrop,
+              requireAuthentication: mandatory,
+              gateNoticeTitle: _gate.activeReasonTitle.value,
+              gateNoticeMessage: _gate.activeReasonMessage.value,
+              onContinue: mandatory ? null : _gate.dismissOptionalModal,
+              onAuthenticated: (_) => _gate.dismissOptionalModal(),
+            );
+            return Positioned.fill(
+              child: Overlay.maybeOf(context) != null
+                  ? page
+                  : Overlay.wrap(child: page),
             );
           }
 
