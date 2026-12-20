@@ -131,18 +131,23 @@ class _VrAuth3DModalHostState extends State<VrAuth3DModalHost> {
 
           return ValueListenableBuilder<bool>(
             valueListenable: vrHandheldConsoleMode,
-            builder: (context, handheld, _) => IgnorePointer(
-              ignoring: false,
-              child: VrStereoSafeViewportFrame(
-                isStereoOverride: !handheld,
-                child: StereoHudOverlay(
-                  alignment: Alignment.topRight,
-                  padding: EdgeInsets.only(
-                    top: handheld ? 12 : 10,
-                    right: handheld ? 14 : 16,
-                  ),
-                  depthDisparity: handheld ? 0 : 4.0,
-                  builder: (_, eyeIndex) => _GuestCountdownPill(
+            builder: (context, handheld, _) => VrStereoSafeViewportFrame(
+              isStereoOverride: !handheld,
+              backgroundColor: Colors.transparent,
+              child: StereoHudOverlay(
+                alignment: Alignment.topRight,
+                // Reserve the inward shift on both sides of each eye.
+                padding: handheld
+                    ? const EdgeInsets.only(top: 12, right: 14)
+                    : EdgeInsets.symmetric(
+                        vertical: 10,
+                        horizontal:
+                            12 + MediaQuery.sizeOf(context).width * .025,
+                      ),
+                depthDisparity: handheld ? 0 : 4.0,
+                builder: (_, eyeIndex) => FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: _GuestCountdownPill(
                     key: ValueKey('vr_guest_warning_pill_$eyeIndex'),
                     remainingLabel: _gate.formattedRemaining,
                     compact: !handheld,
