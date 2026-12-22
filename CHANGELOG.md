@@ -1,3 +1,7 @@
+## Unreleased (flutter_scene 0.25.1) - 2026-12-22
+
+* Bump `flutter_scene` dependency constraint to `^0.25.1` for right-handed Flutter GPU compatibility.
+
 ## 1.0.0
 
 * Initial release of `vrlizate_auth`, Official Module #28 of the VRlizate SDK.
