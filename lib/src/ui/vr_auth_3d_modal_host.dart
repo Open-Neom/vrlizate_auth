@@ -131,33 +131,50 @@ class _VrAuth3DModalHostState extends State<VrAuth3DModalHost> {
 
           return ValueListenableBuilder<bool>(
             valueListenable: vrHandheldConsoleMode,
-            builder: (context, handheld, _) => VrStereoSafeViewportFrame(
-              isStereoOverride: !handheld,
-              backgroundColor: Colors.transparent,
-              child: StereoHudOverlay(
-                alignment: Alignment.topRight,
-                // Reserve the inward shift on both sides of each eye.
-                padding: handheld
-                    ? const EdgeInsets.only(top: 12, right: 14)
-                    : EdgeInsets.symmetric(
-                        vertical: 10,
-                        horizontal:
-                            12 + MediaQuery.sizeOf(context).width * .025,
+            builder: (context, handheld, _) {
+              final screenWidth = MediaQuery.sizeOf(context).width;
+              final narrowHandheld = handheld && screenWidth < 520;
+              return VrStereoSafeViewportFrame(
+                isStereoOverride: !handheld,
+                backgroundColor: Colors.transparent,
+                child: StereoHudOverlay(
+                  alignment: handheld
+                      ? Alignment.topCenter
+                      : Alignment.topRight,
+                  // In 1D handheld mode keep clear of top-left controls and
+                  // the top-right "Pasar a VR" pill. In stereo VR preserve the
+                  // inward shift on both sides of each eye.
+                  padding: handheld
+                      ? (narrowHandheld
+                            ? const EdgeInsets.only(
+                                top: 52,
+                                left: 12,
+                                right: 12,
+                              )
+                            : const EdgeInsets.only(
+                                top: 10,
+                                left: 148,
+                                right: 186,
+                              ))
+                      : EdgeInsets.symmetric(
+                          vertical: 10,
+                          horizontal: 12 + screenWidth * .025,
+                        ),
+                  depthDisparity: handheld ? 0 : 4.0,
+                  builder: (_, eyeIndex) => FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: _GuestCountdownPill(
+                      key: ValueKey('vr_guest_warning_pill_$eyeIndex'),
+                      remainingLabel: _gate.formattedRemaining,
+                      compact: !handheld,
+                      onTap: () => _gate.openAuthModal(
+                        initialMode: VrAuthScreenMode.signUp,
                       ),
-                depthDisparity: handheld ? 0 : 4.0,
-                builder: (_, eyeIndex) => FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: _GuestCountdownPill(
-                    key: ValueKey('vr_guest_warning_pill_$eyeIndex'),
-                    remainingLabel: _gate.formattedRemaining,
-                    compact: !handheld,
-                    onTap: () => _gate.openAuthModal(
-                      initialMode: VrAuthScreenMode.signUp,
                     ),
                   ),
                 ),
-              ),
-            ),
+              );
+            },
           );
         }),
       ],
